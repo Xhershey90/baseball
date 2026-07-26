@@ -1,11 +1,10 @@
 ---
-title: "Untitled"
+title: "Many Fastballs: The Difference in Batter Response to Differenct Types of Pitchers"
+author: 'Xavier Hirsch'
 format: html
 execute:
-  echo: false
+  warning: false
 ---
----
-# Many Fastballs: The Difference in Batter Response to Differenct Types of Pitchers
 
 Fastballs have been a part of major league baseball (MLB) since overhand pitching became legalized in the 1880s. However, despite being colloquially categorized into one blanket term, there are actually three types of fastballs into which modern pitchers categorize their pitchers: sinkers, four seam fastballs, and cutters. Four seam fastballs are straighter and have more true backspin. resisting the pull of gravity due to the magnus effect. Sinkers have a lot of arm side movement due to a more horizontal spin direction. Finally, cutters tend to move a bit toward the pitcher's glove side.
 
