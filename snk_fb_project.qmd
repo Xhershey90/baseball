@@ -1,0 +1,230 @@
+---
+title: "Untitled"
+format: html
+execute:
+  echo: false
+---
+---
+# Many Fastballs: The Difference in Batter Response to Differenct Types of Pitchers
+
+Fastballs have been a part of major league baseball (MLB) since overhand pitching became legalized in the 1880s. However, despite being colloquially categorized into one blanket term, there are actually three types of fastballs into which modern pitchers categorize their pitchers: sinkers, four seam fastballs, and cutters. Four seam fastballs are straighter and have more true backspin. resisting the pull of gravity due to the magnus effect. Sinkers have a lot of arm side movement due to a more horizontal spin direction. Finally, cutters tend to move a bit toward the pitcher's glove side.
+
+Pitchers can be categorized by which of these fastballs they throw most often, or put into a multifastball group if they throw multiple variations at a similarly high rate. Using MLB Statcast data from 2015-2026, I am investigating the differences in batted ball data for different types of pitchers.
+
+## Importing Packages
+
+```{python}
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+import numpy as np
+```
+
+## Importing and Cleaning Data
+
+```{python}
+#loading custom leaderboard data, all pitchers who have thrown an MLB pitch since statcast started in 2015
+#individual seasons separated
+main_df = pd.read_csv('data/statcast_snk_fb.csv') 
+
+#dropping columns with too much null data (bat tracking metrics which started in 2024)
+main_df.drop(columns=['avg_swing_speed', 'fast_swing_rate',
+       'blasts_contact', 'blasts_swing', 'squared_up_contact',
+       'squared_up_swing', 'swords', 'attack_angle', 'attack_direction'], inplace=True)
+
+#cutting rows with >1000 pitches in a season, which qualifies pitchers for metrics leaderboards
+qual_df = main_df[main_df['n'] > 1000]
+qual_df['n'].describe() #testing to make sure code runs properly
+
+
+#removing nulls from pitch frequency. In this dataframe null is equivalent to zero
+# qual_df['n_ff_formatted'].fillna(0)
+# qual_df['n_si_formatted'].fillna(0, inplace=True)
+# qual_df['n_fc_formatted'].fillna(0, inplace=True)
+cols = ['n_si_formatted', 'n_fc_formatted', 'n_ff_formatted']
+qual_df[cols] = qual_df[cols].fillna(0)
+#building a fxn to sort pitchers into categories of fastball types
+def classify_pitcher(row):
+    ff = row['n_ff_formatted']
+    si = row['n_si_formatted']
+    fc = row['n_fc_formatted']
+    
+    if ff > (si + fc) + 10: #10 used as an arbitrary buffer for 2 fastball guys
+        return 'fourseam'   #ie, pitcher who throws 40% ff and 30% si is a 2 fastball pitcher, even without a cutter
+    elif si > (ff + fc) + 10:
+        return 'sinker'
+    elif fc > (si + ff) + 10:
+        return 'cutter'
+    else:
+        return 'multifastball'
+
+# Apply the function across every row (axis=1)
+qual_df['pitcher_type'] = qual_df.apply(classify_pitcher, axis=1)
+
+def fastball_velo(row):
+    ff = row['ff_avg_speed']
+    si = row['si_avg_speed']
+    fc = row['fc_avg_speed']
+    
+    return max(ff,si,fc)
+
+# Apply the function across every row (axis=1)
+qual_df['fastball_velo'] = qual_df.apply(fastball_velo, axis=1)
+
+#Adding Velobin for heatmap later on
+qual_df['velo_bin'] = np.floor(qual_df['fastball_velo'])
+```
+After impoting the data, the first thing I did was drop columns that had a lot of null values, asa lot of data was not collected all of these years. Then, I created a new dataframe with pitchers who threw more than 1000 pitches in a season, which is considered qualifying for pitch metric leaderboards. It also eliminates a lot of small sample size problems inherent to baseball data. Then, I filled the usage rate columns with 0 where there were null values, as a null value in usage rate means the pitcher does not throw that pitch type, meaning it has a 0 percent usage rate. Finally, I classified the pitchers by their fastball preference, and added a few columns that will be used for visualisations later on.
+
+The step of cutting out unqualified pitchers means that the pitchers included will consistently outperform leaguewide metrics, as bad pitchers do not continue to get opportunities to pitch.
+
+## Value Counts
+
+```{python}
+#| echo: false
+#Building plots of how these groups pitchers differ in varying metrics
+#counts of pitcher types
+sns.countplot(data = qual_df, 
+              x = 'pitcher_type', 
+              palette = 'viridis') #value counts of pitcher type
+plt.title('Barrel% By Individual Pitcher Seasons By Primary Fastball Type\n(MLB 2015-2026, min 1000 pitches)')
+plt.xlabel('Fastball Type')
+plt.show()
+
+```
+This shows the number of seasons included in the data set by pitcher preference. Notably, there are relatively few seasons by cutter dominant pitchers, which could skew some cutter data later on.
+
+## xwOBA
+
+```{python}
+#| echo: false
+sns.boxplot(data=qual_df,x='pitcher_type',y='xwoba', palette = 'viridis')
+plt.title('Individual Pitcher Seasons by Primary Fastball Type\n(MLB 2015-2026, min 1000 pitches)')
+plt.axhline(y=.320, linestyle='--',color = 'darkorange',label='League Wide xwOBA')
+plt.xlabel('Fastball Type')
+plt.ylabel('xWoba Allowed')
+plt.legend()
+plt.show()
+```
+xwOBA is one of the most used metrics in baseball to evaluate hitter and pitcher performances. It stands for expected weighted on base average, which assigns different values for different ways to get on base. Effectively, higher is better for hitters, and lower is better for pitchers, since it means the pitcher is preventing the batter from creating runs at the plate. Clearly, there is not a major difference in outcomes for pitchers who prefer different fastballs, but are these results accomplished in the same manner?
+
+## Batted Ball Type
+
+```{python}
+#| echo: false
+#Ground Ball, line drive, and fly ball rate
+#Creating new datapoints with new data fram
+median_gb_df = (qual_df.groupby(['year', 'pitcher_type'])['groundballs_percent'].median().reset_index())
+median_fb_df = (qual_df.groupby(['year', 'pitcher_type'])['flyballs_percent'].median().reset_index())
+median_ld_df = (qual_df.groupby(['year', 'pitcher_type'])['linedrives_percent'].median().reset_index())
+fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(10, 12), sharex=True)
+plt.suptitle('Median Batted Ball Rate Data grouped by Pitcher Type\n(MLB 2015-2026, min 1000 pitches)')
+#Ground Ball
+sns.lineplot(
+    data=median_gb_df, 
+    x='year', 
+    y='groundballs_percent', 
+    hue='pitcher_type',   
+    marker='o',          
+    ax=ax1
+)
+#Line Drive
+sns.lineplot(
+    data=median_ld_df, 
+    x='year', 
+    y='linedrives_percent', 
+    hue='pitcher_type',   
+    marker='o',          
+    ax=ax2,
+    legend=False
+)
+#Fly Ball
+sns.lineplot(
+    data=median_fb_df, 
+    x='year', 
+    y='flyballs_percent', 
+    hue='pitcher_type',   
+    marker='o',          
+    ax=ax3,
+    legend = False
+)
+ax1.grid(True)
+ax2.grid(True)
+ax3.grid(True)
+ax1.set_ylabel('Ground Ball Rate')
+ax2.set_ylabel('Line Drive Rate')
+ax3.set_ylabel('Fly Ball Rate')
+ax1.set_ylim(15,55)
+ax2.set_ylim(15,55)
+ax3.set_ylim(15,55)
+plt.xlabel('Season')
+plt.show()
+```
+While line drive rates are about the same across the different pitcher types, sinker ballers consistently show higher ground ball rates than four seam pitchers year to year. Meanwhile, four seam pitchers tend to have higher fly ball rates. Interestingly, fly balls tend to produce better offensive outcomes than ground balls. So why is it then that there seems to be very little outcome difference between the different types of pitchers?
+
+## Whiff Rates
+
+```{python}
+#| echo: false
+#scale average fastball velocity with whiff metrics (total/in zone)
+sns.boxplot(data=qual_df,x='pitcher_type',y='whiff_percent', palette = 'viridis')
+plt.title('Boxplot of Whiff Rates by Primary Fastball Type\n(MLB 2015-2026, min 1000 pitches)')
+plt.axhline(y=25, linestyle='--',color = 'darkorange',label='Avg League Whiff% During Years Included')
+plt.xlabel('Fastball Type')
+plt.ylabel('Whiff Rate Against')
+plt.legend()
+plt.show()
+```
+
+The answer is whiff rates. Four seam pitchers often have higher whiff rates than sinker ballers. Whiffs lead to strikeouts and strikeouts are a fantastic predictor of run prevention. When batters make contact against four seam fastballs, it tends to be more damaging contact, but this is almost perfectly offset by increased whiff rates, where a batter takes a swing and makes no contact at all.
+
+However, when looking closer at the data, there may be a confounding factor...velocity
+
+## Is Velo King?
+Velocity is often discussed in modern baseball as the ultimate equalizer. If you throw harder you get better results. But does the data back this up?
+```{python}
+#| echo: false
+sns.scatterplot(data = qual_df,
+                x='fastball_velo',
+                y='whiff_percent',
+                hue = 'pitcher_type',
+                alpha = .5)
+plt.xlabel('Avg Fastball Velocity (mph)')
+plt.ylabel('Whiff% Against')
+plt.title('Whiff Percentage by Fastball Type and Velocity')
+plt.legend()
+plt.show()
+
+```
+Yes. No matter which fastball a pitcher tends to throw more of, whiff rates dramatically increase as velocity does. So is it possible that there are simply more hard throwing four seam pitchers than sinker ballers, which leads to the increased whiff rate across the cohort. As far as it's been explored so far, yes it is!
+
+Because of this possible data interpretation error, I grouped the pitchers in the dataframe into velocity buckets, based on the average velocity of their fastest pitch type and created a heatmap table showing whiff rates by fastball velocity and pitcher type groups.
+
+
+```{python}
+#| echo: false
+plt.figure(figsize=(20,6))
+whiff_pivot = qual_df.pivot_table(
+    index='pitcher_type',
+    columns='velo_bin',
+    values='whiff_percent',
+    aggfunc='mean'  #average whiff rate per bucket
+)
+league_avg_whiff = 25.0
+sns.heatmap(
+    whiff_pivot,
+    annot=True,  
+    fmt = '.1f',
+    cmap='coolwarm', 
+    center = league_avg_whiff 
+)
+plt.title('Mean Whiff Rate By Avg Fastball Velocity and Preferred Fastball Type')
+plt.xlabel('Preferred Fastball Type')
+plt.ylabel('Avg Fastball Velocity')
+plt.show()
+```
+Even when accounting for velocity, in general it seems that four seam pitchers get higher whiff rates in each average velocity bucket.
+
+
+## Conclusion
+Overall, pitchers who throw different types of fastballs tend to get similar results, but in moderately different ways. Interestingly, it is quite intuitive that these results occur. A baseball bat is usually mostly horizontal when trying to hit a pitch, so pitches that move up and down, such as a four seam fastball, are more likely to miss bats, while pitches that move side to side, such as a sinker and cutter will often hit the bat in an unideal spot, creating poor contact. However, better results tend to follow higher velocities above all.
